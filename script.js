@@ -59,6 +59,12 @@ document.getElementById("kpi-startdatum-input").addEventListener("change", funct
     rendereGesamtSystem();
 });
 
+// Arbeitstag = Montag bis Freitag und kein Feiertag aus Daten.csv
+function istArbeitstag(iso) {
+    const wochentag = new Date(iso + "T00:00:00").getDay();
+    return wochentag !== 0 && wochentag !== 6 && !feiertage[iso];
+}
+
 function rendereGesamtSystem() {
     const mitteRaster = document.getElementById('kalender-mitte-raster');
     if (!mitteRaster) return;
@@ -80,19 +86,12 @@ function rendereGesamtSystem() {
     
     for (let tagIdx = 1; tagIdx <= letzterTagDesMonats; tagIdx++) {
         let pruefDatum = new Date(zielJahr, zielMonat, tagIdx);
-        let wochentagIdx = pruefDatum.getDay();
         
         let j = pruefDatum.getFullYear();
         let m = String(pruefDatum.getMonth() + 1).padStart(2, '0');
         let t = String(pruefDatum.getDate()).padStart(2, '0');
-        let pruefIso = `${j}-${m}-${t}`;
         
-        let istFT = feiertage[pruefIso] ? true : false;
-        
-        // Zähle nur Tage von Montag bis Freitag, die keine Feiertage sind
-        if (wochentagIdx !== 0 && wochentagIdx !== 6 && !istFT) {
-            nettoTageVollerMonat++;
-        }
+        if (istArbeitstag(`${j}-${m}-${t}`)) nettoTageVollerMonat++;
     }
 
     // 28 KALENDER-KACHELN IM RASTER ZEICHNEN
@@ -199,27 +198,14 @@ function rendereSeitenInhalte() {
         let ueberzeitTage = 0;
         let sonstigesTage = 0;
 
+        // Wochenenden und Feiertage werden bei keiner Art mitgezählt
         jahresEintraege.forEach(e => {
-            let eDate = new Date(e.datumIso);
-            let wochentag = eDate.getDay(); 
-            let j = eDate.getFullYear();
-            let m = String(eDate.getMonth() + 1).padStart(2, '0');
-            let t = String(eDate.getDate()).padStart(2, '0');
-            let isoCheck = `${j}-${m}-${t}`;
+            if (!istArbeitstag(e.datumIso)) return;
 
-            let istWochenende = (wochentag === 0 || wochentag === 6);
-            let istFeiertag = feiertage[isoCheck] ? true : false;
-
-            if (e.typ === 'FE') {
-                if (!istWochenende && !istFeiertag) ferienNettoTage++;
-            }
+            if (e.typ === 'FE') ferienNettoTage++;
             if (e.typ === 'KR') krankTage++;
             if (e.typ === 'UZ') ueberzeitTage++;
-            
-            // ---> HIER GEÄNDERT: Nur zählen, wenn kein Wochenende und kein Feiertag <---
-            if (e.typ === 'SO') {
-                if (!istWochenende && !istFeiertag) sonstigesTage++;
-            }
+            if (e.typ === 'SO') sonstigesTage++;
         });
 
         let block = document.createElement('div');
@@ -277,7 +263,7 @@ function rendereSeitenInhalte() {
         }
     }
 
-// 2. ANSTEHENDES SONSTIGES (Nur SO)
+    // 2. ANSTEHENDES SONSTIGES (Nur SO)
     const rechtsSonstiges = document.getElementById('rechts-sonstiges-liste');
     if (rechtsSonstiges) {
         rechtsSonstiges.innerHTML = "";
@@ -305,7 +291,8 @@ function rendereSeitenInhalte() {
             });
         }
     }
-// 3. ANSTEHENDE SCHULFERIEN (FL)
+
+    // 3. ANSTEHENDE SCHULFERIEN (FL)
     const rechtsFerien = document.getElementById('rechts-Schulferien-liste');
     if (rechtsFerien) {
         rechtsFerien.innerHTML = "";
@@ -318,10 +305,6 @@ function rendereSeitenInhalte() {
             rechtsFerien.innerHTML = `<span style="color: #9ca3af; font-style: italic;">Keine Schulferien im Zeitraum</span>`;
         } else {
             // Gruppiert zusammenhängende Ferientage, damit nicht jeder Einzeltag untereinander steht
-            let vorschauFerien = [];
-            let letzteFerienEnde = null;
-
-            // Wir wandeln das in eine übersichtliche Vorschau um
             let ferienBloecke = [];
             let aktuellerBlock = null;
 
@@ -448,7 +431,8 @@ if (exportBtn) {
 
             let startD = new Date(eintrag.datumIso);
             let endD = new Date(eintrag.datumIso);
-            let tageZaehler = 1;
+            // "Tage" zählt nur Arbeitstage
+            let tageZaehler = istArbeitstag(eintrag.datumIso) ? 1 : 0;
             verarbeitet.add(key);
 
             let weiterlaufend = true;
@@ -463,7 +447,7 @@ if (exportBtn) {
                 let anschlussTreffer = gebuchteEintraege.find(g => g.name === eintrag.name && g.typ === eintrag.typ && g.datumIso === naechsterIso);
                 if (anschlussTreffer) {
                     endD = naechsterTag;
-                    tageZaehler++;
+                    if (istArbeitstag(naechsterIso)) tageZaehler++;
                     verarbeitet.add(`${anschlussTreffer.name}-${anschlussTreffer.typ}-${anschlussTreffer.datumIso}`);
                 } else {
                     weiterlaufend = false;
@@ -552,53 +536,53 @@ window.addEventListener('DOMContentLoaded', () => {
                     if(iso && n) feiertage[iso] = n;
                 }
             }
-// 2. Schulferien laden (FerienFL.csv) - Robust und fehlertolerant
-return fetch('FerienFL.csv').catch(() => null);
-})
-.then(res => res ? res.text() : "")
-.then(ferienText => {
-    if (!ferienText) return fetch('Liste.csv');
-    
-    // BOM entfernen und Zeilen aufteilen
-    let bereinigterFerienText = ferienText.replace(/^\uFEFF/, "");
-    const zeilen = bereinigterFerienText.split(/\r?\n/);
-    
-    for (let i = 1; i < zeilen.length; i++) {
-        let zeile = zeilen[i].trim();
-        if (!zeile) continue;
-        
-        // Erkennt automatisch Komma oder Strichpunkt als Trennzeichen
-        let spalten = zeile.includes(';') ? zeile.split(';') : zeile.split(',');
-        spalten = spalten.map(s => s.trim().replace(/^["']|["']$/g, ''));
-        
-        if (spalten.length >= 3) {
-            let vonStr = spalten[0];
-            let bisStr = spalten[1];
-            let text = spalten[2]; 
+            // 2. Schulferien laden (FerienFL.csv) - Robust und fehlertolerant
+            return fetch('FerienFL.csv').catch(() => null);
+        })
+        .then(res => res ? res.text() : "")
+        .then(ferienText => {
+            if (!ferienText) return fetch('Liste.csv');
             
-            let vonDate = parseFlexiblesDatum(vonStr);
-            let bisDate = parseFlexiblesDatum(bisStr);
+            // BOM entfernen und Zeilen aufteilen
+            let bereinigterFerienText = ferienText.replace(/^\uFEFF/, "");
+            const zeilen = bereinigterFerienText.split(/\r?\n/);
             
-            if (vonDate && bisDate) {
-                let loopDate = new Date(vonDate);
-                while (loopDate <= bisDate) {
-                    let j = loopDate.getFullYear();
-                    let m = String(loopDate.getMonth() + 1).padStart(2, '0');
-                    let t = String(loopDate.getDate()).padStart(2, '0');
-                    let iso = `${j}-${m}-${t}`;
+            for (let i = 1; i < zeilen.length; i++) {
+                let zeile = zeilen[i].trim();
+                if (!zeile) continue;
+                
+                // Erkennt automatisch Komma oder Strichpunkt als Trennzeichen
+                let spalten = zeile.includes(';') ? zeile.split(';') : zeile.split(',');
+                spalten = spalten.map(s => s.trim().replace(/^["']|["']$/g, ''));
+                
+                if (spalten.length >= 3) {
+                    let vonStr = spalten[0];
+                    let bisStr = spalten[1];
+                    let text = spalten[2]; 
                     
-                    schulferien[iso] = text; 
-                    loopDate.setDate(loopDate.getDate() + 1);
+                    let vonDate = parseFlexiblesDatum(vonStr);
+                    let bisDate = parseFlexiblesDatum(bisStr);
+                    
+                    if (vonDate && bisDate) {
+                        let loopDate = new Date(vonDate);
+                        while (loopDate <= bisDate) {
+                            let j = loopDate.getFullYear();
+                            let m = String(loopDate.getMonth() + 1).padStart(2, '0');
+                            let t = String(loopDate.getDate()).padStart(2, '0');
+                            let iso = `${j}-${m}-${t}`;
+                            
+                            schulferien[iso] = text; 
+                            loopDate.setDate(loopDate.getDate() + 1);
+                        }
+                    }
                 }
             }
-        }
-    }
-    
-    // Debug-Check in der Browser-Konsole (Drücke F12 im Browser)
-    console.log("Geladene Ferientage gesamt:", Object.keys(schulferien).length);
+            
+            // Debug-Check in der Browser-Konsole (Drücke F12 im Browser)
+            console.log("Geladene Ferientage gesamt:", Object.keys(schulferien).length);
 
-    // 3. Mitarbeiter-Liste / Buchungen laden (Liste.csv)
-    return fetch('Liste.csv');
+            // 3. Mitarbeiter-Liste / Buchungen laden (Liste.csv)
+            return fetch('Liste.csv');
         })
         .then(res => res.text())
         .then(listeText => {
